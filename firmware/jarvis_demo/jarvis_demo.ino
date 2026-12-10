@@ -539,27 +539,29 @@ static void writeFrames(const int16_t *mono, size_t n, int32_t *scratch) {
   }
 }
 
-static void playPcm(const int16_t *mono, size_t n) {
+// The audio task is the ONLY I2S writer. A low-priority main task taking the
+// mutex while a full stream keeps the audio task busy starves it: the wake ring
+// froze and the beep only played once the music stopped. The main loop now just
+// posts the clip and the audio task plays it between stream chunks.
+static volatile const int16_t *cuePcm = nullptr;
+static volatile size_t cueLen = 0;
+static volatile bool cueReq = false;
+
+static void requestCue(const int16_t *mono, size_t n) {
+  cuePcm = mono;
+  cueLen = n;
+  cueReq = true;
+}
+
+// caller holds i2sMux and is the audio task
+static void playCueLocked() {
   static int32_t scratch[256 * 2];
-  // the chime is feedback for the user: always at the normal 70 %, even while
-  // the music is ducked for listening, then restore the current target
-  int saved = targetPercent;
-  if (saved != MUSIC_PERCENT) {
-    targetPercent = MUSIC_PERCENT;
-    applyVolume("chime");
-  }
-  if (i2sMux) xSemaphoreTake(i2sMux, portMAX_DELAY);
-  writeFrames(mono, n, scratch);
+  writeFrames((const int16_t *)cuePcm, cueLen, scratch);
   // The I2S DMA repeats its last buffer when nothing new is written, so end
   // every clip on ~60 ms of silence: a clipped tail can never loop as a stuck
   // tone. (The 740 ms chime ended at a non-zero sample; that was the buzz.)
   static const int16_t silence[AUDIO_CHUNK] = {0};
   for (int k = 0; k < 3; k++) writeFrames(silence, AUDIO_CHUNK, scratch);
-  if (i2sMux) xSemaphoreGive(i2sMux);
-  if (saved != MUSIC_PERCENT) {
-    targetPercent = saved;
-    applyVolume("music");
-  }
 }
 
 static void audioRxTask(void *) {
@@ -636,6 +638,15 @@ static void audioOutTask(void *) {
   bool needFlush = false;
 
   for (;;) {
+    if (cueReq) {
+      if (i2sMux && xSemaphoreTake(i2sMux, pdMS_TO_TICKS(50)) == pdTRUE) {
+        playCueLocked();
+        xSemaphoreGive(i2sMux);
+        cueReq = false;
+        Serial.printf("[%6lu ms] wake cue done\n", (unsigned long)millis());
+      }
+    }
+
     if (!streamOn) {
       if (needFlush) {
         // one silence chunk so the DMA does not repeat the last 20 ms forever
@@ -832,17 +843,23 @@ void loop() {
     ledEffectRobust(LED_SOLID);
     ledBrightness(255);
 
+    // Feedback at 70 %; the audio task plays it, so this loop never blocks on
+    // the stream mutex (that starvation froze the wake ring).
+    if (targetPercent != MUSIC_PERCENT) {
+      targetPercent = MUSIC_PERCENT;
+      applyVolume("wake cue");
+    }
 #if USE_WAKE_BEEP
-    playPcm(WAKE_BEEP, WAKE_BEEP_LEN);            // 150 ms beep + 60 ms silence
+    requestCue(WAKE_BEEP, WAKE_BEEP_LEN);          // 150 ms beep + 60 ms silence
 #else
-    playPcm(WAKE_SOUND, WAKE_SOUND_LEN);          // 0.74 s chime + 60 ms silence
+    requestCue(WAKE_SOUND, WAKE_SOUND_LEN);        // 0.74 s chime + 60 ms silence
 #endif
     digitalWrite(LED_PIN, LOW);
-    Serial.printf("[%6lu ms] wake cue done\n", (unsigned long)millis());
+    Serial.printf("[%6lu ms] wake cue queued\n", (unsigned long)millis());
 
-    // The beep is short, so the AFE only needs ~100 ms to drain it; ignore
-    // command events for a further 300 ms so its tail cannot match a phrase.
-    delay(100);
+    // Let the audio task pick the cue up, then open command mode; the ignore
+    // window covers the rest of the beep plus 300 ms of tail.
+    delay(120);
     cmdIgnoreUntil = millis() + 300;
     ESP_SR.setMode(SR_MODE_COMMAND);
     Serial.printf("[%6lu ms] command mode open\n", (unsigned long)millis());

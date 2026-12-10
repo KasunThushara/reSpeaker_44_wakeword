@@ -129,15 +129,28 @@ The repository also carries the legacy demo as a separate sketch:
 | --- | --- | --- |
 | sketch | `firmware/wake_demo/` | `firmware/jarvis_demo/` |
 | wake word | “Hi Walle” | “Jarvis” |
-| model pack | `build/srmodels_hiwalle_sens.bin` | `build/srmodels_jarvis.bin` |
+| model pack | `build/srmodels_hiwalle_sens.bin` | `build/srmodels_jarvis_sens.bin` |
 | commands | 8 (`id 1,5,9,11,19,29,35,39`) | 9 (`id 1..9`) |
+| wake cue | 0.74 s chime | **150 ms beep** |
+| audio ring | 3 s | **6 s** |
 | brain | `pc_brain_walle/` | `pc_brain/` |
+
+The JARVIS build carries the audio fixes from `jarvis_oled`:
+
+- 150 ms two-tone wake beep instead of the 740 ms chime (faster to listening)
+- every direct clip ends with 60 ms of silence — the I2S DMA repeats its last
+  buffer, and an unpadded tail is what made the chime sound “stuck”
+- 6 s PSRAM ring, 300 ms prefill, 20 ms audio-task receive timeout, re-prime
+  after an underrun
+- `srmodels_jarvis_sens.bin` lowers the wake threshold from `0.627_0.632` to
+  **`0.600_0.605`** so “Jarvis” is picked up over music (`srmodels_jarvis.bin`
+  remains the conservative rollback)
 
 Flashing it is the same sequence with different paths:
 
 ```powershell
 & $cli compile --fqbn $fqbn --output-dir build\jarvis_demo firmware\jarvis_demo
-Copy-Item build\srmodels_jarvis.bin build\jarvis_demo\srmodels.bin -Force
+Copy-Item build\srmodels_jarvis_sens.bin build\jarvis_demo\srmodels.bin -Force
 & $cli upload -p COM9 --fqbn $fqbn --input-dir build\jarvis_demo
 ```
 

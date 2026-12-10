@@ -17,6 +17,7 @@
 #include "ESP_I2S.h"
 #include "ESP_SR.h"
 #include "wake_sound.h"
+#include "wake_beep.h"
 #include "wake_types.h"
 
 // wake_demo v2 (N3.1) - tuned after the first live test (2026-11-19).
@@ -79,7 +80,11 @@
 #define AUDIO_PORT 9100          // PC -> XIAO PCM stream ("JA ..." / "JS")
 #define AUDIO_RATE 16000
 #define AUDIO_CHUNK 320          // 20 ms of mono int16
-#define AUDIO_BUF_SECONDS 3
+#define AUDIO_BUF_SECONDS 6      // 6 s jitter buffer (same as jarvis_oled)
+
+// Wake feedback: the 150 ms two-tone beep (jarvis_oled) instead of the 740 ms
+// chime. Faster to listening, and the 150 ms write cannot stall the main loop.
+#define USE_WAKE_BEEP 1
 
 enum : uint8_t {
   LED_OFF = 0, LED_BREATHING = 1, LED_RAINBOW = 2,
@@ -545,6 +550,11 @@ static void playPcm(const int16_t *mono, size_t n) {
   }
   if (i2sMux) xSemaphoreTake(i2sMux, portMAX_DELAY);
   writeFrames(mono, n, scratch);
+  // The I2S DMA repeats its last buffer when nothing new is written, so end
+  // every clip on ~60 ms of silence: a clipped tail can never loop as a stuck
+  // tone. (The 740 ms chime ended at a non-zero sample; that was the buzz.)
+  static const int16_t silence[AUDIO_CHUNK] = {0};
+  for (int k = 0; k < 3; k++) writeFrames(silence, AUDIO_CHUNK, scratch);
   if (i2sMux) xSemaphoreGive(i2sMux);
   if (saved != MUSIC_PERCENT) {
     targetPercent = saved;
@@ -642,19 +652,23 @@ static void audioOutTask(void *) {
     }
 
     if (!primed) {
-      // wait for ~160 ms of cushion before the first write
-      if (xStreamBufferBytesAvailable(sbAudio) < (size_t)(AUDIO_RATE * 2 / 1000 * 160)) {
+      // 300 ms cushion (jarvis_oled): rides out a TCP/WiFi retransmit without
+      // making the stream feel late.
+      if (xStreamBufferBytesAvailable(sbAudio) < (size_t)(AUDIO_RATE * 2 / 1000 * 300)) {
         vTaskDelay(pdMS_TO_TICKS(5));
         continue;
       }
       primed = true;
     }
 
-    size_t got = xStreamBufferReceive(sbAudio, pcm, sizeof(pcm), pdMS_TO_TICKS(200));
+    // 20 ms, not 200: the I2S DMA only holds ~90 ms, so a long wait here is
+    // heard as a gap before we can write silence (jarvis_oled does the same).
+    size_t got = xStreamBufferReceive(sbAudio, pcm, sizeof(pcm), pdMS_TO_TICKS(20));
     if (got < sizeof(pcm)) {
       memset((uint8_t *)pcm + got, 0, sizeof(pcm) - got);   // pad with silence
       if (got == 0) {
         audioUnderruns++;
+        primed = false;        // refill the cushion before playing again
         if (millis() - audioLastPkt > 800) {               // sender went away
           streamOn = false;
           needFlush = true;
@@ -810,23 +824,26 @@ void loop() {
     Serial.printf("\n[%6lu ms] *** \"JARVIS\" #%lu ***\n",
                   (unsigned long)millis(), (unsigned long)wakeCount);
 
-    // Paint the wake look BEFORE the chime. Otherwise the ring keeps showing
-    // whatever the last command left behind for the whole 820 ms of chime+drain.
+    // Paint the wake look BEFORE the cue, otherwise the ring keeps showing
+    // whatever the last command left behind for the whole cue+drain.
     // Mint SOLID, matching A_WAKE's first step (LED_RING would look like the
     // "spin the ring" command and also ignores the colour register).
     ledColor(0x00FFC0);
     ledEffectRobust(LED_SOLID);
     ledBrightness(255);
 
-    playPcm(WAKE_SOUND, WAKE_SOUND_LEN);          // 0.74 s chime
+#if USE_WAKE_BEEP
+    playPcm(WAKE_BEEP, WAKE_BEEP_LEN);            // 150 ms beep + 60 ms silence
+#else
+    playPcm(WAKE_SOUND, WAKE_SOUND_LEN);          // 0.74 s chime + 60 ms silence
+#endif
     digitalWrite(LED_PIN, LOW);
-    Serial.printf("[%6lu ms] chime done\n", (unsigned long)millis());
+    Serial.printf("[%6lu ms] wake cue done\n", (unsigned long)millis());
 
-    // Give the AFE 150 ms to drain the chime, then ignore any command event for
-    // 350 ms. Without this the chime's tail could be matched to phrase 1
-    // ("turn it red") and light the ring red straight after the wake word.
-    delay(150);
-    cmdIgnoreUntil = millis() + 350;
+    // The beep is short, so the AFE only needs ~100 ms to drain it; ignore
+    // command events for a further 300 ms so its tail cannot match a phrase.
+    delay(100);
+    cmdIgnoreUntil = millis() + 300;
     ESP_SR.setMode(SR_MODE_COMMAND);
     Serial.printf("[%6lu ms] command mode open\n", (unsigned long)millis());
 

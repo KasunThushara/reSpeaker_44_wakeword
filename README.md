@@ -62,7 +62,8 @@ The deep reference (protocols, registers, measured numbers) is
 ## Repository map
 
 ```
-firmware/wake_demo/     the demo sketch (8 phrases, audio tasks, LED ring)
+firmware/wake_demo/     WALL·E sketch (8 phrases, audio tasks, LED ring)
+firmware/jarvis_demo/   legacy JARVIS sketch (wake word "Jarvis", 9 commands)
 pc_brain_walle/         WALL·E brain + HUD  ← current
 pc_brain/               JARVIS brain + HUD  ← legacy, same ports
 build/                  wake-model packs (committed) + local build output (ignored)

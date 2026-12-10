@@ -33,6 +33,11 @@ Desktop.ini
 *.swp
 .vscode/
 .idea/
+.codegraph/
+
+# ---------------------------------------------------------------- local secrets
+# WiFi credentials for the sketches (never commit these)
+firmware/*/wifi_secrets.h
 
 # ---------------------------------------------------------------- local stubs
 # Empty 0-byte files left at the repo root while extracting the character page.
@@ -44,3 +49,6 @@ Desktop.ini
 # Unattributed legacy music (no entry in pc_brain/ui/assets/CREDITS.txt).
 # Kept locally for the old JARVIS demo; do not publish it without a licence.
 pc_brain/ui/assets/music/marvel.mp3
+
+# jarvis_oled local credentials
+jarvis_oled/firmware/jarvis_oled/secrets.h

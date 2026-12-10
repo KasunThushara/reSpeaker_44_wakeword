@@ -37,21 +37,28 @@ arduino-cli board list
 
 You want a line like `COM9  esp32  ESP32S3 Dev Module`.
 
-## 2. Configure your network (two `#define`s and one IP)
+## 2. Configure your network
 
-Open `firmware/wake_demo/wake_demo.ino` and edit the block at the top:
+Credentials are **not stored in the repository**. Create a file named
+`wifi_secrets.h` next to the sketch you are building:
 
 ```cpp
-#define WIFI_SSID ""                 // ← your 2.4 GHz network
-#define WIFI_PASS ""                 // ← your password
+// firmware/wake_demo/wifi_secrets.h   (or firmware/jarvis_demo/wifi_secrets.h)
+#define WIFI_SSID "your-2.4ghz-ssid"
+#define WIFI_PASS "your-password"
+```
+
+It is gitignored, and the sketch includes it automatically when present.
+`PC_IP` still lives in the sketch:
+
+```cpp
 #define PC_IP     "192.168.7.217"    // ← the PC running brain.py
 #define PC_PORT   9001
 ```
 
 Rules:
 
-- **Fill in your own credentials.** The repository ships with empty strings so
-  no one's network is published. With either string empty the sketch prints
+- **Without `wifi_secrets.h`** the sketch prints
   `WiFi: no credentials - edit WIFI_SSID / WIFI_PASS` and boots **local-only**:
   wake word, chime and LED feedback work, nothing reaches the PC.
 - **2.4 GHz only** — the ESP32-S3 has no 5 GHz radio.
@@ -113,6 +120,29 @@ Copy-Item build\srmodels_hiwalle_sens.bin build\wake_demo\srmodels.bin -Force
 | `build/srmodels_hiwalle.bin` | `0.630_0.635` | stock sensitivity, rollback if false wakes |
 | `build/srmodels_jarvis.bin` | `0.627_0.632` + Jarvis | legacy JARVIS demo |
 | `build/srmodels_stock_backup.bin` | factory | “Hi ESP”, last-resort rollback |
+
+### The JARVIS variant
+
+The repository also carries the legacy demo as a separate sketch:
+
+| | WALL·E (default) | JARVIS |
+| --- | --- | --- |
+| sketch | `firmware/wake_demo/` | `firmware/jarvis_demo/` |
+| wake word | “Hi Walle” | “Jarvis” |
+| model pack | `build/srmodels_hiwalle_sens.bin` | `build/srmodels_jarvis.bin` |
+| commands | 8 (`id 1,5,9,11,19,29,35,39`) | 9 (`id 1..9`) |
+| brain | `pc_brain_walle/` | `pc_brain/` |
+
+Flashing it is the same sequence with different paths:
+
+```powershell
+& $cli compile --fqbn $fqbn --output-dir build\jarvis_demo firmware\jarvis_demo
+Copy-Item build\srmodels_jarvis.bin build\jarvis_demo\srmodels.bin -Force
+& $cli upload -p COM9 --fqbn $fqbn --input-dir build\jarvis_demo
+```
+
+Then run `pc_brain/` (not `pc_brain_walle/`) — the two brains share ports
+8080/9001, so only one can run.
 
 The pack contains the wake word, the MultiNet English model, the VAD and the
 FST built from your command table. **Changing the phrase table requires a

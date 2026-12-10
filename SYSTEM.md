@@ -346,6 +346,10 @@ always sends to 9001, so in practice the default is used).
 **Firmware constants** worth knowing: `PC_IP`, `PC_PORT` (9001), `AUDIO_PORT`
 (9100), `MUSIC_PERCENT` (70), `DUCK_PERCENT` (30), listening window 6500 ms.
 
+`WIFI_SSID` / `WIFI_PASS` are not in the sketch: it includes an optional,
+gitignored `wifi_secrets.h` from its own folder. Without that file the device
+boots local-only (wake word, chime and LEDs work, no PC link).
+
 ---
 
 ## 9. Running it
@@ -471,6 +475,8 @@ D:\wakeword_anim_demo\
     wake_demo.ino                 8 phrases, WakeNet/MultiNet, audio tasks, LED ring
     wake_sound.h                  wake chime PCM
     wake_types.h                  shared types/state enums
+  firmware\jarvis_demo\
+    jarvis_demo.ino               legacy 9-command build ("Jarvis" wake word)
 
   pc_brain_walle\                 WALL·E (current)
     brain.py                      UDP+HTTP, action registry, cards, cues

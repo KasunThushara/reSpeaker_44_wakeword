@@ -52,10 +52,21 @@
 #define AIC_ADDR 0x18
 
 // ---- PC link (UDP) ----
-// Fill these in before flashing. Empty strings boot the sketch in local-only
-// mode: wake word, chime and LED feedback still work, but nothing reaches the PC.
+// Credentials are not stored in this repository. Create wifi_secrets.h next to
+// this sketch (gitignored) with:
+//     #define WIFI_SSID "your-2.4ghz-ssid"
+//     #define WIFI_PASS "your-password"
+// Without it the sketch boots local-only: wake word, chime and LED feedback
+// still work, but nothing reaches the PC.
+#if __has_include("wifi_secrets.h")
+#include "wifi_secrets.h"
+#endif
+#ifndef WIFI_SSID
 #define WIFI_SSID ""
+#endif
+#ifndef WIFI_PASS
 #define WIFI_PASS ""
+#endif
 #define PC_IP     "192.168.7.217"
 #define PC_PORT   9001
 #define LOCAL_PORT 9002

@@ -202,6 +202,16 @@ static volatile bool ackPending = false;
 static volatile uint32_t pendingSeq = 0;
 static uint32_t pendingUntil = 0;
 
+// Heartbeat: one ACK-only packet every 5 s (id 0) so the brain log proves the
+// device -> PC direction continuously, not only when someone speaks.
+static bool hbPending = false;
+static uint32_t hbSeq = 0;
+static uint32_t hbPendingUntil = 0;
+static uint32_t hbSent = 0;
+static uint32_t hbAcked = 0;
+static uint32_t hbLastTx = 0;
+#define HB_INTERVAL_MS 5000
+
 // ---------------- PC link ----------------
 static void wifiConnect() {
   if (WIFI_SSID[0] == 0 || WIFI_PASS[0] == 0) {
@@ -257,6 +267,12 @@ static void pollNet() {
       if (ackPending && s == pendingSeq) {
         ackOk = true;
         ackPending = false;
+      } else if (hbPending && s == hbSeq) {
+        hbPending = false;
+        hbAcked++;
+        Serial.printf("[%6lu ms] hb ack %lu (%lu/%lu)\n",
+                      (unsigned long)millis(), (unsigned long)s,
+                      (unsigned long)hbAcked, (unsigned long)hbSent);
       }
     }
   }
@@ -264,6 +280,11 @@ static void pollNet() {
     ackPending = false;
     Serial.printf("[%6lu ms] no ACK for seq %lu\n",
                   (unsigned long)millis(), (unsigned long)pendingSeq);
+  }
+  if (hbPending && (int32_t)(millis() - hbPendingUntil) >= 0) {
+    hbPending = false;
+    Serial.printf("[%6lu ms] hb no ACK %lu\n",
+                  (unsigned long)millis(), (unsigned long)hbSeq);
   }
 }
 
@@ -307,6 +328,26 @@ static void resendCommand() {
   udp.write((const uint8_t *)msg, strlen(msg));
   udp.endPacket();
   Serial.printf("[%6lu ms] -> PC  %s (retry)", (unsigned long)millis(), msg);
+}
+
+// ACK-only packet (id 0): the brain acknowledges and ignores it. Uses the same
+// sequence space as commands so the (ip, seq) dedupe can never collide.
+static void sendHeartbeat() {
+  if (!netReady) return;
+  netSeq++;
+  hbSeq = netSeq;
+  hbSent++;
+  hbPending = true;
+  hbPendingUntil = millis() + 2000;
+  hbLastTx = millis();
+
+  char msg[40];
+  snprintf(msg, sizeof(msg), "JARVIS %04lu 0\n", (unsigned long)netSeq);
+  udp.beginPacket(IPAddress(192, 168, 7, 217), PC_PORT);
+  udp.write((const uint8_t *)msg, strlen(msg));
+  udp.endPacket();
+  Serial.printf("[%6lu ms] hb -> %lu\n",
+                (unsigned long)millis(), (unsigned long)netSeq);
 }
 
 // ---------------- I2C helpers ----------------
@@ -786,10 +827,15 @@ void setup() {
 
   state = ST_IDLE;
   Serial.println(F("ready - say Jarvis, then a command right away"));
+  Serial.println(F("serial: + / - volume, v readback, p test packet (mood)"));
 }
 
 void loop() {
   pollNet();          // ACKs are collected continuously, never in a blocking burst
+
+  if (netReady && (uint32_t)(millis() - hbLastTx) > HB_INTERVAL_MS) {
+    sendHeartbeat();
+  }
 
   static uint32_t lastAudioLog = 0;
   if (streamOn && millis() - lastAudioLog > 5000) {
@@ -827,6 +873,7 @@ void loop() {
     if (c == '+' && targetPercent < 100) { targetPercent += 5; applyVolume("serial +"); }
     else if (c == '-' && targetPercent > 20) { targetPercent -= 5; applyVolume("serial -"); }
     else if (c == 'v' || c == 'V') { applyVolume("serial"); }
+    else if (c == 'p' || c == 'P') { sendCommand(5); }   // test: mood, end to end
   }
 
   if (evWake && state == ST_IDLE) {

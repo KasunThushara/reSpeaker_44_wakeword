@@ -182,6 +182,9 @@ PC  -> XIAO       ACK <seq>\n            (immediately, to the source port)
   runs lost the first packets after a reboot; seq 1 and 3 vanished while seq 4
   arrived)
 - `id 0` is the boot warm-up (ACKed, otherwise ignored)
+- the device also sends `JARVIS <seq> 0` every 5 s as a **heartbeat**: the brain
+  ACKs and ignores it. This makes the device → PC direction visible in the brain
+  log continuously, instead of only when someone speaks
 - `id 99` is a diagnostic: *wake word fired but nothing matched*. The brain
   logs `no command heard (wake fired, phrase not matched)` — that is how you
   tell “phrase missed” from “wake missed”

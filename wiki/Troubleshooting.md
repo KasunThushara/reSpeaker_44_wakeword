@@ -87,6 +87,7 @@ The serial log proves recognition (`raw id=… -> cmd …`), so the failure is
 | two brains? | only one process can bind 9001; kill the other |
 | wrong `PC_IP` in firmware | it is compiled in — reflash |
 | single amber blink | the sketch never got an `ACK`; it retried twice |
+| worked yesterday, nothing today; brain log has no packets | after a WiFi reconnect or profile change the brain's UDP socket can go stale: **restart `pc_brain`**. The device sends an ACK-only heartbeat every 5 s (`JARVIS <seq> 0`) and the brain log must show it. On serial, `hb -> n` without `hb ack n` means the up-link is dead |
 
 The brain **never replies to unparseable packets** — if you see an echo storm,
 something else is echoing; find it.
@@ -160,6 +161,9 @@ If it feels slower:
 | `ACK 7` | PC confirmed |
 | `no ACK for seq 7` | retrying the same sequence |
 | `audio: N pkts, 0 underruns` | cue stream health |
+| `hb -> 7` | heartbeat sent (ACK-only, id 0) |
+| `hb ack 7 (12/12)` | the brain answered; device → PC works |
+| `hb no ACK 7` | no answer: brain down, firewall, or wrong PC address |
 | `volume: -3.0 dB (DAC 0x06)` | codec level |
 
 ### Brain console

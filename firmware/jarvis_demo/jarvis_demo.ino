@@ -74,7 +74,7 @@
 #ifndef WIFI_PASS
 #define WIFI_PASS ""
 #endif
-#define PC_IP     "192.168.7.217"
+#define PC_IP     "192.168.20.79"
 #define PC_PORT   9001
 #define LOCAL_PORT 9002
 #define AUDIO_PORT 9100          // PC -> XIAO PCM stream ("JA ..." / "JS")
@@ -213,15 +213,57 @@ static uint32_t hbLastTx = 0;
 #define HB_INTERVAL_MS 5000
 
 // ---------------- PC link ----------------
+// PC_IP is a string in the sketch; parse it once instead of hard-coding the
+// address at every send (the PC's address changes when the WiFi network does).
+static IPAddress pcAddress() {
+  static IPAddress addr;
+  static bool resolved = false;
+  if (!resolved) {
+    addr.fromString(PC_IP);
+    resolved = true;
+  }
+  return addr;
+}
+
 static void wifiConnect() {
   if (WIFI_SSID[0] == 0 || WIFI_PASS[0] == 0) {
     Serial.println(F("WiFi: no credentials - edit WIFI_SSID / WIFI_PASS"));
     netReady = false;
     return;
   }
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+      Serial.printf("WiFi event: disconnected, reason %d\n",
+                    (int)info.wifi_sta_disconnected.reason);
+    }
+  });
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  // The 2.4 GHz BSSID is WPA/WPA2-PSK (auth 4; WPA3 thresholds are rejected
+  // with 211). Band steering also answers a generic join with auth-fail (202),
+  // so scan and join the strongest 2.4 GHz BSSID of this SSID explicitly.
+  WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
+
+  int best = -1;
+  int n = WiFi.scanNetworks();
+  for (int i = 0; i < n; i++) {
+    if (WiFi.SSID(i) == WIFI_SSID && WiFi.channel(i) <= 13) {
+      if (best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best)) best = i;
+    }
+  }
+  if (best >= 0) {
+    uint8_t bssid[6];
+    memcpy(bssid, WiFi.BSSID(best), 6);
+    int ch = WiFi.channel(best);
+    Serial.printf("WiFi: pinning ch %d rssi %d bssid %02X:%02X:%02X:%02X:%02X:%02X\n",
+                  ch, WiFi.RSSI(best), bssid[0], bssid[1], bssid[2],
+                  bssid[3], bssid[4], bssid[5]);
+    WiFi.begin(WIFI_SSID, WIFI_PASS, ch, bssid);
+    WiFi.scanDelete();
+  } else {
+    Serial.println(F("WiFi: SSID not in 2.4 GHz scan - trying a generic join"));
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+  }
   Serial.printf("WiFi: joining %s", WIFI_SSID);
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000) {
@@ -236,7 +278,7 @@ static void wifiConnect() {
                   WiFi.localIP().toString().c_str(), WiFi.RSSI(), PC_IP, PC_PORT);
     // Warm-up datagram: primes the ARP entry so the first real command is not
     // lost the way the first two were in the first field test.
-    udp.beginPacket(IPAddress(192, 168, 7, 217), PC_PORT);
+    udp.beginPacket(pcAddress(), PC_PORT);
     udp.write((const uint8_t *)"JARVIS 0000 0\n", 15);
     udp.endPacket();
     delay(80);
@@ -246,6 +288,21 @@ static void wifiConnect() {
     }
   } else {
     Serial.println(F("WiFi: FAILED - running local-only (LED feedback, no PC)"));
+    // Diagnose the join: show what the ESP32 actually sees (band, auth, RSSI)
+    // and the raw SSID bytes, so a WPA3-only or mis-encoded SSID is obvious.
+    Serial.println(F("scan:"));
+    int n = WiFi.scanNetworks();
+    for (int i = 0; i < n; i++) {
+      String s = WiFi.SSID(i);
+      Serial.printf("  ch %2d  rssi %4d  auth %d  len %2d  \"%s\"  hex ",
+                    WiFi.channel(i), WiFi.RSSI(i), (int)WiFi.encryptionType(i),
+                    (int)s.length(), s.c_str());
+      for (size_t k = 0; k < s.length(); k++) {
+        Serial.printf("%02X", (uint8_t)s[k]);
+      }
+      Serial.println();
+    }
+    WiFi.scanDelete();
   }
 }
 
@@ -307,7 +364,7 @@ static void sendCommand(int id) {
 
   char msg[40];
   snprintf(msg, sizeof(msg), "JARVIS %04lu %d\n", (unsigned long)netSeq, id);
-  udp.beginPacket(IPAddress(192, 168, 7, 217), PC_PORT);
+  udp.beginPacket(pcAddress(), PC_PORT);
   udp.write((const uint8_t *)msg, strlen(msg));
   udp.endPacket();
   Serial.printf("[%6lu ms] -> PC  %s", (unsigned long)millis(), msg);
@@ -324,7 +381,7 @@ static void resendCommand() {
   char msg[40];
   snprintf(msg, sizeof(msg), "JARVIS %04lu %d\n",
            (unsigned long)lastSentSeq, lastSentId);
-  udp.beginPacket(IPAddress(192, 168, 7, 217), PC_PORT);
+  udp.beginPacket(pcAddress(), PC_PORT);
   udp.write((const uint8_t *)msg, strlen(msg));
   udp.endPacket();
   Serial.printf("[%6lu ms] -> PC  %s (retry)", (unsigned long)millis(), msg);
@@ -343,7 +400,7 @@ static void sendHeartbeat() {
 
   char msg[40];
   snprintf(msg, sizeof(msg), "JARVIS %04lu 0\n", (unsigned long)netSeq);
-  udp.beginPacket(IPAddress(192, 168, 7, 217), PC_PORT);
+  udp.beginPacket(pcAddress(), PC_PORT);
   udp.write((const uint8_t *)msg, strlen(msg));
   udp.endPacket();
   Serial.printf("[%6lu ms] hb -> %lu\n",

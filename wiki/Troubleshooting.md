@@ -86,6 +86,7 @@ The serial log proves recognition (`raw id=… -> cmd …`), so the failure is
 | client isolation? | many guest APs block device↔PC; use a normal SSID |
 | two brains? | only one process can bind 9001; kill the other |
 | wrong `PC_IP` in firmware | it is compiled in — reflash |
+| joins the SSID but serial shows `reason 202` | the AP rejects authentication (band steering / WPA3 transition). The sketch already scans and pins the strongest 2.4 GHz BSSID; if it still fails, check the 2.4 GHz password, MAC ACL or client limit |
 | single amber blink | the sketch never got an `ACK`; it retried twice |
 | worked yesterday, nothing today; brain log has no packets | after a WiFi reconnect or profile change the brain's UDP socket can go stale: **restart `pc_brain`**. The device sends an ACK-only heartbeat every 5 s (`JARVIS <seq> 0`) and the brain log must show it. On serial, `hb -> n` without `hb ack n` means the up-link is dead |
 

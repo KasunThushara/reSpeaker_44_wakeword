@@ -66,6 +66,10 @@ Rules:
   does not move. (The **brain** learns the XIAO's address automatically; only
   the device needs a hard-coded PC address.)
 - The PC and the XIAO must be in the same subnet with no client isolation.
+- On a mesh / WPA3-transition AP a generic join can be **auth-failed**
+  (`reason 202`) because of band steering. Both sketches scan and pin the
+  strongest **2.4 GHz** BSSID of the SSID, so they join that radio explicitly
+  and print `WiFi: pinning ch … bssid …` at boot.
 
 If you change the PC's address later, reflash. There is no settings portal.
 
